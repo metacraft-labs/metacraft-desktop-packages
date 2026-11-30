@@ -1,13 +1,13 @@
 {
-    "version": "0.2.6",
+    "version": "0.2.38",
     "description": "Reproducible build system with automatic dependency discovery and distributed execution",
     "homepage": "https://reprobuild.com",
     "license": "Apache-2.0",
     "architecture": {
         "64bit": {
-            "url": "https://github.com/metacraft-labs/reprobuild/releases/download/v0.2.6/reprobuild-0.2.6-windows-x86_64.zip",
-            "hash": "096c6d368e10a735521f9e0d9136aac6c1703172b896606ff6e5b10a7700712a",
-            "extract_dir": "reprobuild-0.2.6-windows-x86_64"
+            "url": "https://github.com/metacraft-labs/metacraft-github-actions/releases/download/pin-89a3b0f57f7a95a832aff040c38c5ef065545d87/reprobuild-0.2.38-windows-x86_64.zip",
+            "hash": "2e30a884c7817720ea472cb92f9ed96a2998b56fe8d2015a5ea04b6953404138",
+            "extract_dir": "reprobuild-0.2.38-windows-x86_64"
         }
     },
     "bin": [

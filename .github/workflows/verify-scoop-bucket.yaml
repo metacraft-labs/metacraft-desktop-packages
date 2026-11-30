@@ -10,8 +10,10 @@ name: Verify the Scoop bucket on Windows
 #   (pins/reprobuild.json in metacraft-github-actions, at the `dev` its actions
 #   are used from), published there as the prerelease pin-<rev>. The manifest
 #   downloads from that prerelease and carries the hash its SHA256SUMS lists,
-#   so the Scoop install checks the download against the pin's own sums. This
-#   repository names no Reprobuild revision or tag.
+#   so the Scoop install checks the download against the pin's own sums. The
+#   committed bucket/reprobuild.json is that same generated manifest
+#   (test-package-publisher.yaml fails when it is not), so this repository
+#   names no Reprobuild revision or tag anywhere else.
 # - Dispatched by hand, it adds the LIVE bucket
 #   (https://github.com/metacraft-labs/metacraft-desktop-packages) and installs
 #   from it, or, with `generate`, runs the pull-request leg instead. With

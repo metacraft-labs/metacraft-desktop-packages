@@ -359,6 +359,12 @@ jobs:
             echo "::notice::$REPOSITORY has no $config; nothing to publish to Scoop"
             exit 0
           fi
+          if [ "$REPOSITORY" = metacraft-labs/reprobuild ]; then
+            # bucket/reprobuild.json installs the organisation pin, not the
+            # latest release (test-package-publisher.yaml checks it).
+            echo "::notice::bucket/reprobuild.json follows pins/reprobuild.json; not publishing $TAG to Scoop"
+            exit 0
+          fi
           if [ "$(gh release view "$TAG" -R "$REPOSITORY" --json isPrerelease -q .isPrerelease)" = true ]; then
             echo "::notice::$REPOSITORY $TAG is a pre-release; the Scoop bucket carries releases only"
             exit 0

@@ -62,6 +62,16 @@ jobs:
             -p "reprobuild-${pin_version}-windows-x86_64.zip" -p SHA256SUMS
           nix shell nixpkgs#python3 -c python3 scripts/test-scoop-manifest.py \
             --release-dir reprobuild-release --config scoop/reprobuild.json
+          # The live bucket installs the pin: bucket/reprobuild.json must be
+          # exactly what the generator writes for the pin's prerelease.
+          nix shell nixpkgs#python3 -c python3 scripts/scoop-manifest.py \
+            --config scoop/reprobuild.json --tag "v${pin_version}" --release-dir reprobuild-release \
+            --bucket pin-bucket \
+            --url-base "https://github.com/metacraft-labs/metacraft-github-actions/releases/download/pin-${pin_rev}"
+          if ! diff -u bucket/reprobuild.json pin-bucket/reprobuild.json; then
+            echo "::error file=bucket/reprobuild.json::not the manifest the Reprobuild pin generates; rerun the command above with --bucket bucket"
+            exit 1
+          fi
       - name: Test real archives and repository signatures
         run: |
           nix shell nixpkgs#reprepro nixpkgs#dpkg nixpkgs#rpm nixpkgs#createrepo_c nixpkgs#gnupg nixpkgs#python3 -c python3 scripts/test-package-publisher.py --apt-client
