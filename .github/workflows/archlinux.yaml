@@ -28,13 +28,18 @@ jobs:
           echo "builder ALL=(ALL) NOPASSWD: ALL" >> /etc/sudoers
           chown -R builder $(pwd)
       - name: Configure git
+        env:
+          AUR_SSH_KEY: ${{ secrets.CODETRACER_AUR_SSH_PRIVATE_KEY }}
         run: |
           sudo -E -u builder env HOME=/home/builder git config --global user.name "github-actions"
           sudo -E -u builder env HOME=/home/builder git config --global user.email "41898282+github-actions[bot]@users.noreply.github.com"
           sudo -E -u builder env HOME=/home/builder git config --global init.defaultBranch main
           
           sudo -E -u builder env HOME=/home/builder mkdir -p /home/builder/.ssh
-          echo "${{ secrets.CODETRACER_AUR_SSH_PRIVATE_KEY }}" | sudo -E -u builder tee /home/builder/.ssh/id_rsa > /dev/null
+          # The key reaches this step through its environment only; it is written
+          # with a 077 umask and leaves the environment before anything else runs.
+          printf '%s\n' "$AUR_SSH_KEY" | sudo -u builder sh -c 'umask 077 && cat > /home/builder/.ssh/id_rsa'
+          unset AUR_SSH_KEY
           sudo -E -u builder env HOME=/home/builder chmod 600 /home/builder/.ssh/id_rsa
           sudo -E -u builder env HOME=/home/builder ssh-keyscan -H aur.archlinux.org | sudo -E -u builder tee -a /home/builder/.ssh/known_hosts > /dev/null
           

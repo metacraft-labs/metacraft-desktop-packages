@@ -24,7 +24,18 @@ jobs:
           git_user_signingkey: true
           git_commit_gpgsign: true
       - name: Synchronise
+        env:
+          PUSH_TOKEN: ${{ secrets.CODETRACER_PUSH_GITHUB_TOKEN }}
         run: |
+          # The token stays in this step's environment: git reads it through a
+          # credential helper for github.com, so it is never part of a URL, a
+          # command line or a git config file.
+          export GIT_CONFIG_COUNT=2
+          export GIT_CONFIG_KEY_0=credential.https://github.com.helper GIT_CONFIG_VALUE_0=
+          export GIT_CONFIG_KEY_1=credential.https://github.com.helper
+          # shellcheck disable=SC2016 # expanded by the helper's shell, not here
+          export GIT_CONFIG_VALUE_1='!f() { test "$1" = get || exit 0; echo username=x-access-token; echo "password=$PUSH_TOKEN"; }; f'
+
           git config --global user.name "github-actions[bot]"
           git config --global user.email "41898282+github-actions[bot]@users.noreply.github.com"
           git config --global init.defaultBranch main
@@ -34,7 +45,7 @@ jobs:
           latest=$(cd dev-debug/codetracer-bin/ && ls *.ebuild && cd ../../)
           
           git init
-          git remote add origin https://x-access-token:${{ secrets.CODETRACER_PUSH_GITHUB_TOKEN }}@github.com/metacraft-labs/metacraft-overlay
+          git remote add origin https://github.com/metacraft-labs/metacraft-overlay
           git fetch origin
           git add . && git commit -m "Synchronise with metacraft-desktop-packages"
 
