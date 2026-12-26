@@ -80,7 +80,7 @@ def main():
                         shutil.copy2(package, incoming / package.name)
 
             spec = root / "publisher.spec"
-            spec.write_text("""Name: publisher-test
+            spec_text = """Name: publisher-test
 Version: 1.0
 Release: 1
 Summary: Real RPM import fixture
@@ -93,11 +93,19 @@ mkdir -p %{buildroot}/usr/share/publisher-test
 echo payload > %{buildroot}/usr/share/publisher-test/payload
 %files
 /usr/share/publisher-test/payload
-""")
-            run("rpmbuild", "--define", f"_topdir {root / 'rpmbuild'}",
-                "--define", f"_dbpath {root / 'rpmdb'}", "-bb", str(spec))
-            for package in (root / "rpmbuild/RPMS").glob("*/*.rpm"):
-                shutil.copy2(package, incoming / package.name)
+"""
+
+            def rpm(text):
+                """Build the RPM; equal files give an equal payload."""
+                spec.write_text(text)
+                run("rpmbuild", "--define", f"_topdir {root / 'rpmbuild'}",
+                    "--define", "clamp_mtime_to_source_date_epoch 1",
+                    "--define", f"_dbpath {root / 'rpmdb'}", "-bb", str(spec),
+                    env=dict(env, SOURCE_DATE_EPOCH="1700000000"))
+                package, = (root / "rpmbuild/RPMS").glob("*/*.rpm")
+                return Path(shutil.copy2(package, incoming / package.name))
+
+            released_rpm = rpm(spec_text)
             before = {p.name: sha(p) for p in incoming.iterdir()}
 
             command = ["bash", str(args.publisher.resolve()), "--incoming", str(incoming),
@@ -199,6 +207,24 @@ echo payload > %{buildroot}/usr/share/publisher-test/payload
                       ("deb/pool/**/*.deb", "rpm/RPMS/**/*.rpm") for p in root.glob(pattern)}
             run(*command, env=env)
             assert all(sha(root / p) == digest for p, digest in pooled.items()), "retry changed packages"
+            # So must an RPM with other files, and one with other metadata only.
+            original = released_rpm.read_bytes()
+
+            def payload():
+                return subprocess.run(["rpm2cpio", str(released_rpm)], check=True, capture_output=True).stdout
+
+            original_payload = payload()
+            for text, same_payload in (
+                    (spec_text.replace("echo payload", "echo changed"), False),
+                    (spec_text.replace("License: MIT", "License: MIT\nRequires: another-package"), True)):
+                assert text != spec_text
+                rpm(text)
+                assert (payload() == original_payload) == same_payload, "wrong RPM fixture"
+                result = subprocess.run(command, env=env, text=True, capture_output=True)
+                assert result.returncode != 0 and "with a different package" in result.stderr, result
+                assert all(sha(root / p) == digest for p, digest in pooled.items()), "rejection changed packages"
+            released_rpm.write_bytes(original)
+            run(*command, env=env)
             # Same identity with changed bytes must fail, leaving published files intact.
             changed = incoming / "publisher-all_1.0-1_all.deb"
             tree = root / "publisher-all-1.0-1-all"
@@ -207,7 +233,7 @@ echo payload > %{buildroot}/usr/share/publisher-test/payload
             result = subprocess.run(command, env=env, text=True, capture_output=True)
             assert result.returncode != 0 and "refusing" in result.stderr, result
             assert all(sha(root / p) == digest for p, digest in pooled.items()), "rejection changed packages"
-            print("PASS: metadata defaults, both architectures, Debian epochs, signatures, retained hashed indices, immutable retry and rejection")
+            print("PASS: metadata defaults, both architectures, Debian epochs, signatures, retained hashed indices, immutable retry, and rejection of changed deb and RPM packages")
         finally:
             subprocess.run(["gpgconf", "--kill", "all"], env=env, check=False)
 

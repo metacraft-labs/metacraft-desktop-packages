@@ -136,6 +136,14 @@ mkdir -p "$work/home" "$work/rpmdb"
 # rpm -qp only reads the package, but still opens a database; give it an
 # empty one rather than the host's (a CI runner may have none at all).
 rpmq() { rpm --dbpath "$work/rpmdb" --nosignature "$@"; }
+# Signing changes an RPM's bytes, but not its header. The header holds the
+# metadata and the payload's digest, so its SHA-256 identifies the package.
+header_digest() {
+  local digest
+  digest="$(rpmq -qp --qf '%{SHA256HEADER}' "$1")" && [[ "$digest" =~ ^[0-9a-f]{64}$ ]] \
+    || { echo "cannot read the header digest of $1" >&2; return 1; }
+  printf '%s\n' "$digest"
+}
 cat > "$work/home/.rpmmacros" <<MACROS
 %_gpg_name $key_id
 %__gpg $(command -v gpg)
@@ -149,9 +157,10 @@ for rpm in "${new_rpms[@]}"; do
   cp "$rpm" "$signed"
   HOME="$work/home" rpmsign --addsign "$signed" >/dev/null
   if [ -f "$dest" ]; then
-    # Signing is not deterministic, so compare the payload digest, not bytes.
-    [ "$(rpmq -qp --qf '%{PAYLOADDIGEST}' "$dest")" = "$(rpmq -qp --qf '%{PAYLOADDIGEST}' "$signed")" ] \
-      || { echo "refusing to overwrite published $dest with a different payload" >&2; exit 1; }
+    published="$(header_digest "$dest")"
+    offered="$(header_digest "$signed")"
+    [ "$published" = "$offered" ] \
+      || { echo "refusing to overwrite published $dest with a different package" >&2; exit 1; }
     continue
   fi
   mv "$signed" "$dest"

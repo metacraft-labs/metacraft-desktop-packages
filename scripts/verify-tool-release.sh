@@ -104,8 +104,11 @@ for image in debian:11 ubuntu:24.04 almalinux:9; do
           rpmfile="$PACKAGE-$VERSION-1.$arch.rpm"
           test -s "$rpmfile"
           rpmkeys --checksig "$rpmfile"
-          # Signing changes RPM bytes; compare the complete payload digest.
-          test "$(rpm -qp --qf "%{PAYLOADDIGEST}" "$rpmfile")" = "$(rpm -qp --nosignature --qf "%{PAYLOADDIGEST}" "/payload/$rpmfile")"
+          # Signing changes RPM bytes, not the header. Its digest covers the
+          # metadata and the payload. An unreadable digest ends the check.
+          published="$(rpm -qp --qf "%{SHA256HEADER}\n" "$rpmfile" | grep -xE "[0-9a-f]{64}")"
+          released="$(rpm -qp --nosignature --qf "%{SHA256HEADER}\n" "/payload/$rpmfile" | grep -xE "[0-9a-f]{64}")"
+          test "$published" = "$released"
           test "$(rpm -qp --qf "%{ARCH}" "$rpmfile")" = "$arch"
         done
         dnf install -y "$PACKAGE-$VERSION-1.x86_64"
