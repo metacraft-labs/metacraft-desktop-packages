@@ -17,7 +17,7 @@ jobs:
       image: gentoo/stage3:desktop  # Pulls the Gentoo image from Docker Hub
     steps:
       - name: Checkout repository
-        uses: actions/checkout@v6
+        uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6
         with:
           token: ${{ secrets.GITHUB_TOKEN }}
       - name: Synchronise repo and install essentials 
