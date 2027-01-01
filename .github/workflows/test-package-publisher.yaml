@@ -22,12 +22,12 @@ jobs:
       - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6
         with:
           persist-credentials: false
-      - uses: metacraft-labs/metacraft-github-actions/setup-nix@7f7bc6acd818fa88cde01a5985977e4c818c7eaa
-        with:
-          gh-token: ${{ github.token }}
+      - uses: metacraft-labs/metacraft-github-actions/setup-nix@8f3c0a24fc8689c876c18ca7f514b1b3aa3da225
+      - name: Fix the package set, as publish-release.yaml does
+        run: nix registry add nixpkgs github:NixOS/nixpkgs/b25309931cfda5f0b8805f462a29897eeae50168
       - name: Validate workflows and shell
         run: |
-          nix shell nixpkgs#actionlint nixpkgs#shellcheck nixpkgs#python3 -c python3 scripts/check-publisher-workflows.py
+          nix shell nixpkgs#actionlint nixpkgs#shellcheck nixpkgs#python3 nixpkgs#yq-go -c python3 scripts/check-publisher-workflows.py
           nix shell nixpkgs#shellcheck -c shellcheck scripts/publish-into-repositories.sh scripts/verify-tool-release.sh scripts/validate-publish-request.sh scripts/publish-homebrew-tap.sh scripts/setup-homebrew-verification.sh
       - name: Test Homebrew publication with actual released archives
         env:

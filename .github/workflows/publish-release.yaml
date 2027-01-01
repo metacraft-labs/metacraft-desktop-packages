@@ -35,16 +35,12 @@ concurrency:
   queue: max
 
 jobs:
-  choose-macos:
-    uses: metacraft-labs/devops-modules/.github/workflows/reusable-choose-runner.yml@146ea35853f859bcf78cc5da7fa53705a825da30
-    with:
-      preferred: macos-26
-      fallback: '["self-hosted","macos","arm64"]'
+  # Every job here holds a signing or publishing key, so each runs on GitHub's
+  # own runner, without a fallback (scripts/check-publisher-workflows.py).
   homebrew:
     # Same serial queue as apt/RPM/Scoop. Terraform owns the tap's repository,
     # branches and protections; this job publishes only reviewed release data.
-    needs: choose-macos
-    runs-on: ${{ fromJSON(needs.choose-macos.outputs.runs_on) }}
+    runs-on: macos-26
     timeout-minutes: 30
     env:
       REPOSITORY: ${{ github.event.client_payload.repository || inputs.repository }}
@@ -144,17 +140,8 @@ jobs:
             *) echo '::error::unexpected verification directory'; exit 1 ;;
           esac
 
-  choose:
-    # Owner: zah. Follow-up: metacraft-specs/issues/
-    # 2026-09-24-ci-runner-mode-policy-conflicts-with-hosted-runner-ban.md
-    uses: metacraft-labs/devops-modules/.github/workflows/reusable-choose-runner.yml@146ea35853f859bcf78cc5da7fa53705a825da30
-    with:
-      preferred: ubuntu-24.04
-      fallback: '["self-hosted","linux","x64"]'
-
   publish:
-    needs: choose
-    runs-on: ${{ fromJSON(needs.choose.outputs.runs_on) }}
+    runs-on: ubuntu-24.04
     timeout-minutes: 60
     env:
       REPOSITORY: ${{ github.event.client_payload.repository || inputs.repository }}
@@ -166,9 +153,11 @@ jobs:
         run: ./scripts/validate-publish-request.sh
 
       - name: Set up Nix
-        uses: metacraft-labs/metacraft-github-actions/setup-nix@7f7bc6acd818fa88cde01a5985977e4c818c7eaa
-        with:
-          gh-token: ${{ github.token }}
+        uses: metacraft-labs/metacraft-github-actions/setup-nix@8f3c0a24fc8689c876c18ca7f514b1b3aa3da225
+
+      # One fixed package set: no lookup on GitHub and no moving versions.
+      - name: Fix the package set
+        run: nix registry add nixpkgs github:NixOS/nixpkgs/b25309931cfda5f0b8805f462a29897eeae50168
 
       - name: Download and verify the release's packages
         env:
@@ -333,8 +322,7 @@ jobs:
     #   so two publications never race on bucket/.
     # - It does not wait for `publish`: a Linux-repository failure does not hold
     #   back Windows users, and a release without .deb/.rpm still reaches Scoop.
-    needs: choose
-    runs-on: ${{ fromJSON(needs.choose.outputs.runs_on) }}
+    runs-on: ubuntu-24.04
     timeout-minutes: 30
     permissions:
       contents: write
@@ -373,9 +361,12 @@ jobs:
 
       - name: Set up Nix
         if: steps.config.outputs.path
-        uses: metacraft-labs/metacraft-github-actions/setup-nix@7f7bc6acd818fa88cde01a5985977e4c818c7eaa
-        with:
-          gh-token: ${{ github.token }}
+        uses: metacraft-labs/metacraft-github-actions/setup-nix@8f3c0a24fc8689c876c18ca7f514b1b3aa3da225
+
+      # One fixed package set: no lookup on GitHub and no moving versions.
+      - name: Fix the package set
+        if: steps.config.outputs.path
+        run: nix registry add nixpkgs github:NixOS/nixpkgs/b25309931cfda5f0b8805f462a29897eeae50168
 
       - name: Write the manifest
         id: manifest
@@ -385,10 +376,6 @@ jobs:
           CONFIG: ${{ steps.config.outputs.path }}
         run: |
           set -euo pipefail
-          # setup-nix exports a GitHub Authorization header through
-          # GIT_CONFIG_*; checkout already configured one, and GitHub answers
-          # two with a 400. Git here uses checkout's (this job's token).
-          unset GIT_CONFIG_COUNT GIT_CONFIG_KEY_0 GIT_CONFIG_VALUE_0
           mkdir incoming-windows
           if gh release view "$TAG" -R "$REPOSITORY" --json assets -q '.assets[].name' | grep -q '\.zip$'; then
             gh release download "$TAG" -R "$REPOSITORY" -D incoming-windows -p '*.zip' -p SHA256SUMS
@@ -414,8 +401,6 @@ jobs:
           BASE: ${{ github.event.repository.default_branch }}
         run: |
           set -euo pipefail
-          # See "Write the manifest": one Authorization header, checkout's.
-          unset GIT_CONFIG_COUNT GIT_CONFIG_KEY_0 GIT_CONFIG_VALUE_0
           cd "$RUNNER_TEMP/bucket"
           version="${TAG#v}"
           branch="scoop/$APP-$version-$GITHUB_RUN_ID-$GITHUB_RUN_ATTEMPT"

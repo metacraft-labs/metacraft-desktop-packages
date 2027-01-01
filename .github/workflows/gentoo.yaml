@@ -1,19 +1,55 @@
 name: Synchronise Gentoo overlay
 on:
   push:
-    branches: [stable]
-    
+    branches: [dev]
+    # Not this file: a change to the workflow alone has nothing to mirror, and
+    # every run imports the signing key.
+    paths:
+      - "gentoo/**"
+  workflow_dispatch:
+
+concurrency:
+  group: gentoo-overlay-sync
+  cancel-in-progress: false
+
+env:
+  OVERLAY: metacraft-labs/metacraft-overlay
+  # The overlay's mainline. Its `dev` ruleset requires a pull request, so the
+  # sync lands through one (merge commit) instead of a direct push.
+  OVERLAY_BRANCH: dev
+
 jobs:
   gentoo:
-    runs-on: [self-hosted, linux, x64]
-    # Publishing credentials are secrets of this environment, which admits
-    # only the branches this workflow publishes from.
-    environment: release-signing
+    # This job holds the signing key: GitHub's own runner, without a fallback.
+    runs-on: ubuntu-24.04
+    timeout-minutes: 20
     steps:
       - name: Checkout Repository
         uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6
         with:
-          token: ${{ secrets.GITHUB_TOKEN }}
+          persist-credentials: false
+      - name: Keep the signing key and git settings inside this job
+        run: |
+          set -euo pipefail
+          # RUNNER_TEMP holds the key; the post step of the import deletes it.
+          rm -rf "$RUNNER_TEMP/gnupg" "$RUNNER_TEMP/gitconfig"
+          install -d -m 700 "$RUNNER_TEMP/gnupg"
+          {
+            echo "GNUPGHOME=$RUNNER_TEMP/gnupg"
+            echo "GIT_CONFIG_GLOBAL=$RUNNER_TEMP/gitconfig"
+          } >> "$GITHUB_ENV"
+      # This runs before any step that receives a secret, so a missing tool stops
+      # the job early.
+      - name: Install GnuPG if the runner has none
+        run: |
+          set -euo pipefail
+          if ! command -v gpg > /dev/null || ! command -v gpg-connect-agent > /dev/null; then
+            sudo apt-get update -qq
+            sudo apt-get install -y -qq --no-install-recommends gnupg
+          fi
+          for tool in git diff gpg gpg-agent gpgconf gpg-connect-agent; do
+            command -v "$tool" > /dev/null || { echo "::error::$tool is missing on this runner"; exit 1; }
+          done
       - name: "Import bot's GPG key for signing commits"
         id: import-gpg
         uses: crazy-max/ghaction-import-gpg@e89d40939c28e39f97cf32126055eeae86ba74ec # v6
@@ -23,10 +59,29 @@ jobs:
           git_config_global: true
           git_user_signingkey: true
           git_commit_gpgsign: true
-      - name: Synchronise
+      - name: Mint credentials scoped to the overlay
+        id: token
+        uses: actions/create-github-app-token@fee1f7d63c2ff003460e3d139729b119787bc349 # v2
+        with:
+          app-id: ${{ vars.CI_TOKEN_PROVIDER_APP_ID }}
+          private-key: ${{ secrets.CI_TOKEN_PROVIDER_PRIVATE_KEY }}
+          owner: metacraft-labs
+          repositories: metacraft-overlay
+          permission-contents: write
+          permission-pull-requests: write
+      - name: Mirror gentoo/ onto a sync branch of the overlay
+        id: sync
         env:
-          PUSH_TOKEN: ${{ secrets.CODETRACER_PUSH_GITHUB_TOKEN }}
+          TOKEN: ${{ steps.token.outputs.token }}
+          SOURCE_SHA: ${{ github.sha }}
         run: |
+          set -euo pipefail
+          git config --global user.name "github-actions[bot]"
+          git config --global user.email "41898282+github-actions[bot]@users.noreply.github.com"
+
+          src="$GITHUB_WORKSPACE/gentoo"
+          dst="$RUNNER_TEMP/overlay"
+          rm -rf "$dst"
           # The token stays in this step's environment: git reads it through a
           # credential helper for github.com, so it is never part of a URL, a
           # command line or a git config file.
@@ -34,28 +89,55 @@ jobs:
           export GIT_CONFIG_KEY_0=credential.https://github.com.helper GIT_CONFIG_VALUE_0=
           export GIT_CONFIG_KEY_1=credential.https://github.com.helper
           # shellcheck disable=SC2016 # expanded by the helper's shell, not here
-          export GIT_CONFIG_VALUE_1='!f() { test "$1" = get || exit 0; echo username=x-access-token; echo "password=$PUSH_TOKEN"; }; f'
+          export GIT_CONFIG_VALUE_1='!f() { test "$1" = get || exit 0; echo username=x-access-token; echo "password=$TOKEN"; }; f'
+          git clone --branch "$OVERLAY_BRANCH" "https://github.com/${OVERLAY}" "$dst"
 
-          git config --global user.name "github-actions[bot]"
-          git config --global user.email "41898282+github-actions[bot]@users.noreply.github.com"
-          git config --global init.defaultBranch main
+          # The overlay is an exact mirror of gentoo/, except its workflow files:
+          # the CI GitHub App has no `workflows` permission, so those keep the
+          # overlay's own copy and change there through a regular pull request.
+          keep="$RUNNER_TEMP/overlay-workflows"
+          rm -rf "$keep"
+          if [ -d "$dst/.github/workflows" ]; then cp -a "$dst/.github/workflows" "$keep"; fi
+          find "$dst" -mindepth 1 -maxdepth 1 ! -name .git -exec rm -rf {} +
+          cp -a "$src"/. "$dst"/
+          rm -rf "$dst/.github/workflows"
+          if [ -d "$keep" ]; then cp -a "$keep" "$dst/.github/workflows"; fi
+          if ! diff -r "$src/.github/workflows" "$dst/.github/workflows" > /dev/null 2>&1; then
+            echo "::warning::gentoo/.github/workflows differs from ${OVERLAY}@${OVERLAY_BRANCH}; land the workflow change in the overlay with a pull request"
+          fi
 
-          cd gentoo || exit
-
-          latest=$(cd dev-debug/codetracer-bin/ && ls *.ebuild && cd ../../)
-          
-          git init
-          git remote add origin https://github.com/metacraft-labs/metacraft-overlay
-          git fetch origin
-          git add . && git commit -m "Synchronise with metacraft-desktop-packages"
-
-          git checkout -b upstream origin/main
-          git checkout main -- .
-
-          cd dev-debug/codetracer-bin/ && mv "$latest" latest && rm *.ebuild && mv latest "$latest" && cd ../../
-
-          latest=$(cd dev-debug/codetracer-rr-backend-bin/ && ls *.ebuild && cd ../../)
-          cd dev-debug/codetracer-rr-backend-bin/ && mv "$latest" latest && rm *.ebuild && mv latest "$latest" && cd ../../
-          
-          git add . && git commit -m "Synchronise with metacraft-desktop-packages" || echo "Nothing to commit"
-          git push origin HEAD:main || echo "Nothing to push"
+          cd "$dst"
+          git add -A
+          if git diff --cached --quiet; then
+            echo "Overlay ${OVERLAY_BRANCH} already matches gentoo/"
+            echo "branch=" >> "$GITHUB_OUTPUT"
+            exit 0
+          fi
+          git status --short
+          branch="sync/desktop-packages-${SOURCE_SHA:0:12}"
+          git checkout -b "$branch"
+          git commit -m "Synchronise with metacraft-desktop-packages@${SOURCE_SHA:0:12}"
+          git push --force origin "HEAD:refs/heads/$branch"
+          echo "branch=$branch" >> "$GITHUB_OUTPUT"
+      - name: Land the sync branch on the overlay mainline
+        if: steps.sync.outputs.branch != ''
+        uses: actions/github-script@ed597411d8f924073f98dfc5c65a23a2325f34cd # v8
+        env:
+          BRANCH: ${{ steps.sync.outputs.branch }}
+          SOURCE_SHA: ${{ github.sha }}
+        with:
+          github-token: ${{ steps.token.outputs.token }}
+          script: |
+            const [owner, repo] = process.env.OVERLAY.split('/');
+            const head = process.env.BRANCH;
+            const base = process.env.OVERLAY_BRANCH;
+            const existing = await github.rest.pulls.list({ owner, repo, head: `${owner}:${head}`, base, state: 'open' });
+            const pr = existing.data[0] ?? (await github.rest.pulls.create({
+              owner, repo, head, base,
+              title: `Synchronise with metacraft-desktop-packages@${process.env.SOURCE_SHA.slice(0, 12)}`,
+              body: `Automated mirror of \`gentoo/\` from ${context.serverUrl}/${context.repo.owner}/${context.repo.repo}/commit/${process.env.SOURCE_SHA}\n\nRun: ${context.serverUrl}/${context.repo.owner}/${context.repo.repo}/actions/runs/${context.runId}`,
+            })).data;
+            core.info(`PR: ${pr.html_url}`);
+            const merged = await github.rest.pulls.merge({ owner, repo, pull_number: pr.number, merge_method: 'merge' });
+            core.info(`Merged ${merged.data.sha}`);
+            await github.rest.git.deleteRef({ owner, repo, ref: `heads/${head}` }).catch(e => core.warning(`branch cleanup: ${e.message}`));
