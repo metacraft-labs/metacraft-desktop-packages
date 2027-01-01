@@ -2,9 +2,9 @@ name: Arch Linux
 on:
   push:
     branches: [dev]
+    # Not this file: a change to the workflow alone has nothing to publish.
     paths:
       - "arch/**"
-      - ".github/workflows/archlinux.yaml"
   workflow_dispatch:
     inputs:
       packages:
@@ -18,10 +18,9 @@ concurrency:
 
 jobs:
   arch:
-    # `ephemeral`: a `container:` job needs the stock runner + dockerd of the
-    # ephemeral GARM image. The persistent NixOS runners have no docker, which is
-    # what failed run 30637970138 ("docker: command not found").
-    runs-on: [self-hosted, linux, x64, ephemeral]
+    # This job holds a publishing key: GitHub's own runner, without a fallback.
+    # It has the docker that `container:` needs.
+    runs-on: ubuntu-24.04
     timeout-minutes: 60
     container: archlinux
     steps:
@@ -34,7 +33,7 @@ jobs:
           useradd -m builder
           echo "builder ALL=(ALL) NOPASSWD: ALL" >> /etc/sudoers
       - name: Checkout Repository
-        uses: actions/checkout@v6
+        uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6
         with:
           fetch-depth: 0
           persist-credentials: false

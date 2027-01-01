@@ -40,10 +40,10 @@ Earlier hashed apt and RPM metadata remain available for clients that still
 hold a previous signed entrypoint. Mutable entrypoints request revalidation;
 immutable indices can be cached without mixing releases.
 
-Publication and live installation checks use the shared `CI_RUNNER_MODE`
-selector. This public repository defaults to standard `ubuntu-24.04`; an
-org/repository override selects the existing `[self-hosted, linux, x64]`
-fallback. Publication provisions Nix explicitly. Signing credentials remain
+Every job that holds a signing or publishing key runs on GitHub's own runner
+(`ubuntu-24.04`, `macos-26` for Homebrew), without a fallback. The live
+installation checks use the shared `CI_RUNNER_MODE` selector, which may fall
+back to self-hosted runners. Publication provisions Nix explicitly. Signing credentials remain
 managed by infra's Terraform secret projection, and all publishing runs share
 the same serialized concurrency group.
 

@@ -20,8 +20,8 @@ env:
 
 jobs:
   gentoo:
-    # This job holds the signing key: its machine serves one job and is deleted.
-    runs-on: [self-hosted, linux, x64, ephemeral]
+    # This job holds the signing key: GitHub's own runner, without a fallback.
+    runs-on: ubuntu-24.04
     timeout-minutes: 20
     steps:
       - name: Checkout Repository
@@ -38,8 +38,8 @@ jobs:
             echo "GNUPGHOME=$RUNNER_TEMP/gnupg"
             echo "GIT_CONFIG_GLOBAL=$RUNNER_TEMP/gitconfig"
           } >> "$GITHUB_ENV"
-      # The ephemeral image does not list GnuPG among its tools. This runs before
-      # any step that receives a secret, so a missing tool stops the job early.
+      # This runs before any step that receives a secret, so a missing tool stops
+      # the job early.
       - name: Install GnuPG if the runner has none
         run: |
           set -euo pipefail
